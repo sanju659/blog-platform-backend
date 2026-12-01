@@ -9,7 +9,9 @@ const {
 const {
   editComment,
   deleteComment,
+  getReplies,
 } = require("../controllers/commentController");
+const optionalAuth = require("../middlewares/optional_auth");
 
 const router = express.Router();
 
@@ -30,5 +32,8 @@ router.delete(
   validateCommentId,
   deleteComment,
 );
+
+// Public: replies under a top-level comment
+router.get("/:commentId/replies", optionalAuth, validateCommentId, getReplies);
 
 module.exports = router;

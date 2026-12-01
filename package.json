@@ -4,9 +4,13 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "worker": "node workers/videoWorker.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "dev": "nodemon app.js",
+  "start": "node app.js",
+  "worker": "node workers/videoWorker.js",
+  "download-models": "node scripts/download-models.js",
+  "test": "echo \"Error: no test specified\" && exit 1"
   },
+
   "keywords": [],
   "author": "",
   "license": "ISC",

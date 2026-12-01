@@ -30,6 +30,10 @@ const contentRule = () =>
 // POST /api/posts/:id/comments
 const validateCreateComment = [
   param("id").isMongoId().withMessage("Invalid post ID"),
+  body("parentId")
+    .optional({ values: "falsy" })
+    .isMongoId()
+    .withMessage("Invalid parent comment ID"),
   contentRule(),
   handleValidationErrors,
 ];

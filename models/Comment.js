@@ -23,12 +23,26 @@ const commentSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // null = top-level comment. Otherwise the top-level comment this replies under (max 2 levels).
+    parent: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Comment",
+      default: null,
+    },
+    // Set only when replying to another reply, so the UI can show "@name"
+    replyTo: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
   },
   { timestamps: true },
 );
 
-// Comment list for a post, newest first (also serves the cursor pagination)
-commentSchema.index({ post: 1, createdAt: -1, _id: -1 });
+// Top-level list for a post, newest first (also serves the cursor pagination)
+commentSchema.index({ post: 1, parent: 1, createdAt: -1, _id: -1 });
+// Replies under a comment, oldest first
+commentSchema.index({ parent: 1, createdAt: 1, _id: 1 });
 // "All comments by a user" (cleanup, moderation)
 commentSchema.index({ author: 1 });
 
