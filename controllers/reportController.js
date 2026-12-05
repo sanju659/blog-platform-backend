@@ -1,6 +1,6 @@
 const Report = require("../models/Report");
 const Post = require("../models/Post");
-
+const { isPubliclyVisible } = require("../utils/postVisibility");
 // User reports a post
 exports.reportPost = async (req, res) => {
   try {
@@ -35,6 +35,11 @@ exports.reportPost = async (req, res) => {
       return res.status(400).json({
         message: "This post has already been removed",
       });
+    }
+
+    // Only public posts can be reported
+    if (!isPubliclyVisible(post)) {
+      return res.status(404).json({ message: "Post not found" });
     }
 
     // Check if user is trying to report their own post
@@ -360,7 +365,7 @@ exports.reviewReport = async (req, res) => {
         reviewedBy: req.user._id,
         reviewedAt: new Date(),
         reviewNote: note || "Post deleted based on report",
-      }
+      },
     );
 
     return res.status(200).json({

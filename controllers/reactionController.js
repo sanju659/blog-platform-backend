@@ -1,9 +1,10 @@
 const Post = require("../models/Post");
 const Reaction = require("../models/Reaction");
+const { publicPostFilter } = require("../utils/postVisibility");
 
 // Only published, non-deleted posts can be reacted to (or have reactions read)
 const findReactablePost = (id) =>
-  Post.findOne({ _id: id, published: true, isDeleted: false }).select("_id");
+  Post.findOne(publicPostFilter({ _id: id })).select("_id");
 
 // Counts + the current user's reaction, in two parallel queries
 const getSummary = async (postId, userId) => {

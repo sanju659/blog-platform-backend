@@ -12,6 +12,12 @@ const { compressAndSaveImage } = require("../utils/imageProcessor");
 const Follow = require("../models/Follow");
 const Reaction = require("../models/Reaction");
 
+const {
+  publicPostFilter,
+  PUBLIC_POST_FILTER,
+} = require("../utils/postVisibility");
+const { submitForModeration } = require("../services/moderationService");
+
 // Processes uploaded files (images + videos) into { type, url } media objects
 // const processMediaFiles = async (files) => {
 //   if (!files || files.length === 0) return [];
@@ -150,6 +156,12 @@ exports.createPost = async (req, res) => {
 
     userpost = await Post.create(postData);
 
+    // Submit published posts for moderation.
+    // Drafts are not checked.
+    if (userpost.published) {
+      submitForModeration(userpost);
+    }
+
     res.status(201).json({
       message: "Post created successfully",
       userpost,
@@ -182,12 +194,7 @@ exports.createPost = async (req, res) => {
 // Get all published posts
 exports.getAllPosts = async (req, res) => {
   try {
-    const posts = await Post.find({
-      published: true,
-      isDeleted: false, // Only show non-deleted posts
-    })
-      .populate("author", "fullName username image")
-      .sort({ createdAt: -1 });
+    const posts = await Post.find(publicPostFilter());
 
     res.status(200).json({
       count: posts.length, // total number of posts
@@ -237,6 +244,20 @@ exports.getPostById = async (req, res) => {
       if (post.author._id.toString() !== req.user._id.toString()) {
         return res.status(403).json({
           message: "This post is not published",
+        });
+      }
+    }
+
+    // Published but not approved: only author and admins can see it.
+    if (post.moderationStatus !== "approved") {
+      const isAdmin = req.user?.role === "admin";
+
+      const isAuthor =
+        !!req.user && post.author._id.toString() === req.user._id.toString();
+
+      if (!isAdmin && !isAuthor) {
+        return res.status(404).json({
+          message: "Post not found",
         });
       }
     }
@@ -359,10 +380,35 @@ exports.updatePost = async (req, res) => {
       post.published = isPublished;
     }
 
+    // Check whether moderation-related content has changed.
+    const contentChanged =
+      post.isModified("title") ||
+      post.isModified("content") ||
+      post.isModified("excerpt") ||
+      removedMedia.length > 0 ||
+      files.length > 0;
+
+    if (contentChanged) {
+      post.contentVersion = (post.contentVersion || 1) + 1;
+      post.moderationStatus = "pending";
+      post.moderatedAt = null;
+      post.moderatedBy = null;
+      post.moderationReason = null;
+    }
+
+    // Only published posts waiting for moderation need submission.
+    const needsModeration =
+      post.published && post.moderationStatus === "pending";
+
     updatedPost = await post.save();
 
     // Delete removed files only AFTER the DB save succeeded
     await Promise.all(removedMedia.map((m) => deleteByUrl(m.url)));
+
+    // Submit for moderation before responding.
+    if (needsModeration) {
+      submitForModeration(updatedPost);
+    }
 
     res.status(200).json({
       message: "Post updated successfully",
@@ -477,8 +523,7 @@ exports.getFeed = async (req, res) => {
       {
         $match: {
           author: { $in: followedIds },
-          published: true,
-          isDeleted: false,
+          ...PUBLIC_POST_FILTER,
         },
       },
       // Older posts may lack publishedAt, so fall back to createdAt

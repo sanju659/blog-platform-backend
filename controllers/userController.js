@@ -2,6 +2,7 @@ const User = require("../models/User");
 const Post = require("../models/Post");
 const { normalizeUsername } = require("../utils/username");
 const Follow = require("../models/Follow");
+const { publicPostFilter } = require("../utils/postVisibility");
 
 const DEFAULT_PAGE_SIZE = 9;
 const MAX_PAGE_SIZE = 24;
@@ -48,11 +49,7 @@ exports.getPublicProfile = async (req, res) => {
       !!req.user && req.user._id.toString() === user._id.toString();
 
     const [postCount, counts, followDoc] = await Promise.all([
-      Post.countDocuments({
-        author: user._id,
-        published: true,
-        isDeleted: false,
-      }),
+      Post.countDocuments(publicPostFilter({ author: user._id })),
       getFollowCounts(user._id),
       req.user && !isOwner
         ? Follow.exists({ follower: req.user._id, following: user._id })
@@ -91,7 +88,7 @@ exports.getUserPosts = async (req, res) => {
       MAX_PAGE_SIZE,
     );
 
-    const filter = { author: user._id, published: true, isDeleted: false };
+    const filter = publicPostFilter({ author: user._id });
 
     const [posts, total] = await Promise.all([
       Post.find(filter)

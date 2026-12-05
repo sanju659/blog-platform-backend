@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Post = require("../models/Post");
 const Comment = require("../models/Comment");
 const User = require("../models/User");
+const { publicPostFilter } = require("../utils/postVisibility");
 
 const PAGE_SIZE = 10;
 const REPLY_PAGE_SIZE = 5;
@@ -9,7 +10,7 @@ const MAX_PAGE_SIZE = 30;
 
 // Only published, non-deleted posts can have comments
 const findCommentablePost = (id) =>
-  Post.findOne({ _id: id, published: true, isDeleted: false }).select("_id");
+  Post.findOne(publicPostFilter({ _id: id })).select("_id");
 
 // Suspended/banned accounts: their comments are hidden everywhere.
 // Excluded BEFORE paging so pages are never cut short.

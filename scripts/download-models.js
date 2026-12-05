@@ -22,20 +22,6 @@ const FILES = [
       "special_tokens_map.json",
     ],
   },
-
-  // MobileCLIP-S0
-  {
-    name: "MobileCLIP-S0",
-    repo: "Ahmed107/apple_MobileCLIP-S0",
-    folder: "mobileclip",
-    files: [
-      "onnx/vision_model_int8.onnx",
-      "onnx/text_model_int8.onnx",
-      "tokenizer.json",
-      "preprocessor_config.json",
-      "config.json",
-    ],
-  },
 ];
 
 async function downloadFile(url, destination, fileName) {

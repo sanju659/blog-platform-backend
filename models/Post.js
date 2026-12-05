@@ -114,6 +114,37 @@ const postSchema = new mongoose.Schema(
       enum: ["spam", "abuse", "illegal", "violation", "other"],
       default: null,
     },
+    // ---- Moderation ----
+    // pending      = waiting for the automatic check (also the neutral state of drafts)
+    // approved     = cleared. Public only if also published and not deleted.
+    // needs_review = held for a human decision
+    // rejected     = blocked
+    moderationStatus: {
+      type: String,
+      enum: ["pending", "approved", "needs_review", "rejected"],
+      default: "pending",
+    },
+    // Bumped whenever title/content/excerpt/media change. A moderation result is
+    // only accepted for the version it was computed for.
+    contentVersion: {
+      type: Number,
+      default: 1,
+    },
+    moderatedAt: {
+      type: Date,
+      default: null,
+    },
+    // Internal: never returned unless explicitly selected
+    moderatedBy: {
+      type: String, // "system" | "ai" | "admin"
+      default: null,
+      select: false,
+    },
+    moderationReason: {
+      type: String,
+      default: null,
+      select: false,
+    },
   },
   {
     timestamps: true, // adds createdAt & updatedAt
