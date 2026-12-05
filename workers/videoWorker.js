@@ -7,11 +7,7 @@ const path = require("path");
 const connection = require("../config/redis");
 const Post = require("../models/Post");
 const { compressAndSaveVideo } = require("../utils/imageProcessor");
-const {
-  downloadToFile,
-  deleteByKey,
-  deleteByUrl,
-} = require("../utils/storage");
+const { downloadToFile, deleteByKey } = require("../utils/storage");
 
 mongoose
   .connect(process.env.MONGO_URI)
@@ -68,28 +64,29 @@ const worker = new Worker(
         ).catch(() => {});
       };
 
-      // Item 7: pass the file path, no buffer copy
-      const videoUrl = await compressAndSaveVideo(inputPath, onProgress);
+      const videoKey = await compressAndSaveVideo(inputPath, onProgress);
 
       const result = await Post.updateOne(
         { _id: postId, "media._id": mediaId },
         {
           $set: {
-            "media.$.url": videoUrl,
+            "media.$.key": videoKey,
+            "media.$.visibility": "private",
+            "media.$.url": null,
             "media.$.status": "ready",
             "media.$.progress": null,
           },
         },
       );
 
-      // Item 8 (after): post/media vanished while we were compressing
+      // Item 8: post/media vanished while we were compressing
       if (result.matchedCount === 0) {
         console.log(`Video job ${job.id}: media gone, deleting uploaded file`);
-        await deleteByUrl(videoUrl);
+        await deleteByKey(videoKey);
         return { orphaned: true };
       }
 
-      return { videoUrl };
+      return { videoKey };
     } finally {
       fs.unlink(inputPath, () => {});
     }

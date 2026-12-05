@@ -33,6 +33,17 @@ const postSchema = new mongoose.Schema(
             type: String,
             default: null, // null while a video is still processing
           },
+          // S3 key of the stored file ("pending/..." while private, "uploads/..." once public)
+          key: {
+            type: String,
+            default: null,
+          },
+          // Items created before moderation existed have no value here and count as public
+          visibility: {
+            type: String,
+            enum: ["public", "private"],
+            default: "public",
+          },
           status: {
             type: String,
             enum: ["ready", "processing", "failed"],

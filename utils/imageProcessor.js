@@ -4,20 +4,25 @@ const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
-const { uploadBuffer, uploadFile } = require("./storage");
+const {
+  uploadBuffer,
+  uploadPrivateBuffer,
+  uploadPrivateFile,
+} = require("./storage");
 
 const uniqueName = () => Date.now() + "-" + Math.round(Math.random() * 1e9);
 
 // Compresses an image to WebP (keeps transparency and GIF/WebP animation)
 // and uploads it to S3. Returns the public URL.
-const compressAndSaveImage = async (buffer) => {
+// Resize + convert to WebP (keeps transparency and GIF/WebP animation)
+const compressImage = async (buffer) => {
   const { pages } = await sharp(buffer).metadata();
   const animated = pages > 1;
 
   let pipeline = sharp(buffer, { animated });
   if (!animated) pipeline = pipeline.rotate(); // auto-orient photos via EXIF
 
-  const compressed = await pipeline
+  return pipeline
     .resize({
       width: 1920,
       height: 1920,
@@ -26,12 +31,21 @@ const compressAndSaveImage = async (buffer) => {
     })
     .webp({ quality: 80 })
     .toBuffer();
+};
 
-  return uploadBuffer(
-    compressed,
+// PUBLIC image (profile avatars). Returns the public URL.
+const compressAndSaveImage = async (buffer) =>
+  uploadBuffer(
+    await compressImage(buffer),
     `uploads/images/${uniqueName()}.webp`,
     "image/webp",
   );
+
+// PRIVATE image (post media, until the post is approved). Returns the S3 key.
+const compressAndSavePrivateImage = async (buffer) => {
+  const key = `pending/images/${uniqueName()}.webp`;
+  await uploadPrivateBuffer(await compressImage(buffer), key, "image/webp");
+  return key;
 };
 
 // Compresses a video file with ffmpeg, uploads the result to S3. Returns the public URL.
@@ -123,12 +137,9 @@ const compressAndSaveVideo = (inputPath, onProgress) => {
       }
 
       try {
-        const url = await uploadFile(
-          tempOutputPath,
-          `uploads/videos/${name}.mp4`,
-          "video/mp4",
-        );
-        resolve(url);
+        const key = `pending/videos/${name}.mp4`;
+        await uploadPrivateFile(tempOutputPath, key, "video/mp4");
+        resolve(key); // private S3 key, not a URL
       } catch (err) {
         reject(err);
       } finally {
@@ -138,4 +149,8 @@ const compressAndSaveVideo = (inputPath, onProgress) => {
   });
 };
 
-module.exports = { compressAndSaveImage, compressAndSaveVideo };
+module.exports = {
+  compressAndSaveImage,
+  compressAndSavePrivateImage,
+  compressAndSaveVideo,
+};

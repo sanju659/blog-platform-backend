@@ -1,5 +1,6 @@
 const User = require("../models/User");
 const Post = require("../models/Post");
+const { serializePost } = require("../utils/mediaUrls");
 
 // Get all users
 exports.getAllUsersAdmin = async (req, res) => {
@@ -88,7 +89,7 @@ exports.getAllPostsAdmin = async (req, res) => {
 
     res.status(200).json({
       count: posts.length,
-      posts,
+      posts: await Promise.all(posts.map((p) => serializePost(p, req.user))),
     });
   } catch (error) {
     // console.error(error);

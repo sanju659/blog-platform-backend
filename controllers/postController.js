@@ -3,14 +3,15 @@ const mongoose = require("mongoose");
 const videoQueue = require("../queues/videoQueue");
 
 const {
-  deleteByUrl,
   uploadTempBuffer,
   deleteByKey,
+  deleteMedia,
 } = require("../utils/storage");
 
-const { compressAndSaveImage } = require("../utils/imageProcessor");
+const { compressAndSavePrivateImage } = require("../utils/imageProcessor");
 const Follow = require("../models/Follow");
 const Reaction = require("../models/Reaction");
+const { serializePost } = require("../utils/mediaUrls");
 
 const {
   publicPostFilter,
@@ -48,18 +49,21 @@ const buildVideoPlaceholder = () => ({
   _id: new mongoose.Types.ObjectId(),
   type: "video",
   url: null,
+  visibility: "private",
   status: "processing",
 });
 
 const MAX_MEDIA = 10;
 
-// Uploads all images. If any upload fails, deletes the ones that already
-// succeeded (no orphans) and throws a 400-style error.
+// Uploads all images to the PRIVATE pending/ prefix. If any upload fails, deletes the
+// ones that already succeeded (no orphans) and throws a 400-style error.
 const processImageFiles = async (files) => {
   const results = await Promise.allSettled(
     files.map(async (file) => ({
       type: "image",
-      url: await compressAndSaveImage(file.buffer),
+      key: await compressAndSavePrivateImage(file.buffer),
+      visibility: "private",
+      url: null,
       status: "ready",
     })),
   );
@@ -71,7 +75,7 @@ const processImageFiles = async (files) => {
 
   if (failed) {
     console.error("Image processing failed:", failed.reason?.message);
-    await Promise.all(uploaded.map((m) => deleteByUrl(m.url)));
+    await Promise.all(uploaded.map((m) => deleteMedia(m)));
     throw Object.assign(new Error("One of the images could not be processed"), {
       status: 400,
     });
@@ -164,7 +168,7 @@ exports.createPost = async (req, res) => {
 
     res.status(201).json({
       message: "Post created successfully",
-      userpost,
+      userpost: await serializePost(userpost, req.user),
     });
 
     videoFiles.forEach((file, idx) => {
@@ -180,7 +184,7 @@ exports.createPost = async (req, res) => {
 
     // Post was never saved -> remove the images uploaded for it
     if (!userpost) {
-      await Promise.all(imageMedia.map((m) => deleteByUrl(m.url)));
+      await Promise.all(imageMedia.map((m) => deleteMedia(m)));
     }
 
     if (!res.headersSent) {
@@ -262,7 +266,7 @@ exports.getPostById = async (req, res) => {
       }
     }
 
-    res.status(200).json(post);
+    res.status(200).json(await serializePost(post, req.user));
   } catch (error) {
     res.status(500).json({
       message: "Server error",
@@ -282,7 +286,7 @@ exports.getMyPosts = async (req, res) => {
 
     res.status(200).json({
       count: posts.length,
-      posts,
+      posts: await Promise.all(posts.map((p) => serializePost(p, req.user))),
     });
   } catch (error) {
     res.status(500).json({ message: "Server error" });
@@ -403,7 +407,7 @@ exports.updatePost = async (req, res) => {
     updatedPost = await post.save();
 
     // Delete removed files only AFTER the DB save succeeded
-    await Promise.all(removedMedia.map((m) => deleteByUrl(m.url)));
+    await Promise.all(removedMedia.map((m) => deleteMedia(m)));
 
     // Submit for moderation before responding.
     if (needsModeration) {
@@ -412,7 +416,7 @@ exports.updatePost = async (req, res) => {
 
     res.status(200).json({
       message: "Post updated successfully",
-      updatedPost,
+      updatedPost: await serializePost(updatedPost, req.user),
     });
 
     videoFiles.forEach((file, idx) => {
@@ -428,7 +432,7 @@ exports.updatePost = async (req, res) => {
 
     // Save failed -> remove the images uploaded during this request
     if (!updatedPost) {
-      await Promise.all(imageMedia.map((m) => deleteByUrl(m.url)));
+      await Promise.all(imageMedia.map((m) => deleteMedia(m)));
     }
 
     if (!res.headersSent) {
@@ -464,7 +468,7 @@ exports.deletePost = async (req, res) => {
     // Delete all image files
     // Delete all media files (images + videos)
     if (post.media && post.media.length > 0) {
-      await Promise.all(post.media.map((m) => deleteByUrl(m.url)));
+      await Promise.all(post.media.map((m) => deleteMedia(m)));
     }
 
     await post.deleteOne();

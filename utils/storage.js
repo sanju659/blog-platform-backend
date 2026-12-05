@@ -2,54 +2,88 @@ const {
   PutObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  CopyObjectCommand,
 } = require("@aws-sdk/client-s3");
+const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 const { Upload } = require("@aws-sdk/lib-storage");
 const fs = require("fs");
 const path = require("path");
 const { pipeline } = require("stream/promises");
 const s3 = require("../config/s3");
 
+const bucket = () => process.env.S3_BUCKET_NAME;
+
 const publicBaseUrl = () =>
   process.env.S3_PUBLIC_URL ||
   `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com`;
 
-// Uploads an in-memory buffer (used for images). Returns the public URL.
+const PUBLIC_CACHE = "public, max-age=31536000, immutable";
+
+// Uploads an in-memory buffer to a PUBLIC key (profile avatars). Returns the public URL.
 const uploadBuffer = async (buffer, key, contentType) => {
   await s3.send(
     new PutObjectCommand({
-      Bucket: process.env.S3_BUCKET_NAME,
+      Bucket: bucket(),
       Key: key,
       Body: buffer,
       ContentType: contentType,
-      CacheControl: "public, max-age=31536000, immutable",
+      CacheControl: PUBLIC_CACHE,
     }),
   );
   return `${publicBaseUrl()}/${key}`;
 };
 
-// Streams a file from disk to S3 using multipart upload (used for videos).
+// Streams a file from disk to a PUBLIC key. Returns the public URL.
 const uploadFile = async (filePath, key, contentType) => {
   const upload = new Upload({
     client: s3,
     params: {
-      Bucket: process.env.S3_BUCKET_NAME,
+      Bucket: bucket(),
       Key: key,
       Body: fs.createReadStream(filePath),
       ContentType: contentType,
-      CacheControl: "public, max-age=31536000, immutable",
+      CacheControl: PUBLIC_CACHE,
     },
   });
   await upload.done();
   return `${publicBaseUrl()}/${key}`;
 };
 
-// Uploads a raw (uncompressed) video to a PRIVATE temp key. Returns the key.
-// Keep temp keys outside "uploads/" so the public bucket policy doesn't expose them.
+// Uploads a buffer to a PRIVATE key (pending/ and tmp/ are not publicly readable).
+// Returns the key.
+const uploadPrivateBuffer = async (buffer, key, contentType) => {
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucket(),
+      Key: key,
+      Body: buffer,
+      ContentType: contentType,
+    }),
+  );
+  return key;
+};
+
+// Streams a file from disk to a PRIVATE key (multipart). Returns the key.
+const uploadPrivateFile = async (filePath, key, contentType) => {
+  const upload = new Upload({
+    client: s3,
+    params: {
+      Bucket: bucket(),
+      Key: key,
+      Body: fs.createReadStream(filePath),
+      ContentType: contentType,
+    },
+  });
+  await upload.done();
+  return key;
+};
+
+// Raw (uncompressed) videos waiting for the worker. Private. Returns the key.
 const uploadTempBuffer = async (buffer, key, contentType) => {
   const upload = new Upload({
     client: s3,
     params: {
-      Bucket: process.env.S3_BUCKET_NAME,
+      Bucket: bucket(),
       Key: key,
       Body: buffer,
       ContentType: contentType,
@@ -62,24 +96,44 @@ const uploadTempBuffer = async (buffer, key, contentType) => {
 // Streams an S3 object to a local file (no full-file buffering in RAM).
 const downloadToFile = async (key, destPath) => {
   const res = await s3.send(
-    new GetObjectCommand({
-      Bucket: process.env.S3_BUCKET_NAME,
-      Key: key,
-    }),
+    new GetObjectCommand({ Bucket: bucket(), Key: key }),
   );
   await pipeline(res.Body, fs.createWriteStream(destPath));
+};
+
+// Time-limited link to a private object (computed locally, no network call).
+const signedGetUrl = (key, expiresInSeconds = 3600) =>
+  getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket(), Key: key }), {
+    expiresIn: expiresInSeconds,
+  });
+
+// Copies a pending/ object to the matching public uploads/ key.
+// Returns { key, url } of the public copy.
+const copyToPublic = async (privateKey, contentType) => {
+  const publicKey = privateKey.replace(/^pending\//, "uploads/");
+  if (publicKey === privateKey) {
+    throw new Error(`Not a pending key: ${privateKey}`);
+  }
+
+  await s3.send(
+    new CopyObjectCommand({
+      Bucket: bucket(),
+      Key: publicKey,
+      CopySource: encodeURI(`${bucket()}/${privateKey}`),
+      MetadataDirective: "REPLACE",
+      ContentType: contentType,
+      CacheControl: PUBLIC_CACHE,
+    }),
+  );
+
+  return { key: publicKey, url: `${publicBaseUrl()}/${publicKey}` };
 };
 
 // Deletes by raw S3 key. Never throws.
 const deleteByKey = async (key) => {
   if (!key) return;
   try {
-    await s3.send(
-      new DeleteObjectCommand({
-        Bucket: process.env.S3_BUCKET_NAME,
-        Key: key,
-      }),
-    );
+    await s3.send(new DeleteObjectCommand({ Bucket: bucket(), Key: key }));
   } catch (err) {
     console.error("Failed to delete key:", key, err.message);
   }
@@ -94,13 +148,7 @@ const deleteByUrl = async (url) => {
     const base = publicBaseUrl();
 
     if (url.startsWith(`${base}/`)) {
-      const key = url.slice(base.length + 1);
-      await s3.send(
-        new DeleteObjectCommand({
-          Bucket: process.env.S3_BUCKET_NAME,
-          Key: key,
-        }),
-      );
+      await deleteByKey(url.slice(base.length + 1));
       return;
     }
 
@@ -120,11 +168,20 @@ const deleteByUrl = async (url) => {
   }
 };
 
+// Deletes the file behind a post media item (new items have a key, old ones only a url)
+const deleteMedia = (item) =>
+  item?.key ? deleteByKey(item.key) : deleteByUrl(item?.url);
+
 module.exports = {
   uploadBuffer,
   uploadFile,
+  uploadPrivateBuffer,
+  uploadPrivateFile,
   uploadTempBuffer,
   downloadToFile,
+  signedGetUrl,
+  copyToPublic,
   deleteByKey,
   deleteByUrl,
+  deleteMedia,
 };
