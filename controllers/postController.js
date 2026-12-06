@@ -398,6 +398,7 @@ exports.updatePost = async (req, res) => {
       post.moderatedAt = null;
       post.moderatedBy = null;
       post.moderationReason = null;
+      post.moderationScores = null;
     }
 
     // Only published posts waiting for moderation need submission.

@@ -1,28 +1,26 @@
 const Post = require("../models/Post");
 const { copyToPublic, deleteByKey } = require("../utils/storage");
+const {
+  moderationQueue,
+  MODERATION_JOB,
+  jobIdFor,
+} = require("../queues/moderationQueue");
 
-const VALID_RESULTS = ["approved", "needs_review", "rejected"];
 const CONTENT_TYPES = { image: "image/webp", video: "video/mp4" };
 
-// Read lazily so dotenv has always run by then
-const stubDelay = () => Number(process.env.MODERATION_STUB_DELAY_MS ?? 3000);
-const stubResult = () =>
-  VALID_RESULTS.includes(process.env.MODERATION_STUB_RESULT)
-    ? process.env.MODERATION_STUB_RESULT
-    : "approved";
-
-const decisionFields = (status, by, reason) => ({
+const decisionFields = (status, by, reason, scores) => ({
   moderationStatus: status,
   moderatedAt: new Date(),
   moderatedBy: by,
   moderationReason: reason,
+  moderationScores: scores ?? null,
 });
 
 // Approval = make the post's private media public, then flip the status.
 // The status flip and the media switch happen in ONE atomic update, so a post is
 // never "approved" while its media is still private. The update only matches while
 // the post still has the content version that was checked.
-const approveWithMedia = async (postId, version, by, reason) => {
+const approveWithMedia = async (postId, version, by, reason, scores) => {
   const filter = {
     _id: postId,
     contentVersion: version,
@@ -53,7 +51,7 @@ const approveWithMedia = async (postId, version, by, reason) => {
     throw err;
   }
 
-  const $set = decisionFields("approved", by, reason);
+  const $set = decisionFields("approved", by, reason, scores);
   const arrayFilters = [];
   copies.forEach((c, i) => {
     $set[`media.$[m${i}].visibility`] = "public";
@@ -85,64 +83,58 @@ const applyDecision = async (
   postId,
   version,
   status,
-  { by = "system", reason = null } = {},
+  { by = "system", reason = null, scores = null } = {},
 ) => {
   if (status === "approved") {
-    return approveWithMedia(postId, version, by, reason);
+    return approveWithMedia(postId, version, by, reason, scores);
   }
 
   const result = await Post.updateOne(
     { _id: postId, contentVersion: version, moderationStatus: "pending" },
-    { $set: decisionFields(status, by, reason) },
+    { $set: decisionFields(status, by, reason, scores) },
     { timestamps: false },
   );
   return result.modifiedCount === 1;
 };
 
-// ---- Slice 3 STUB: decides after a short delay, with no AI. ----
-// Slice 4 replaces everything below with a queue job. Callers won't change.
-const WAIT_MS = 5000;
-const MAX_WAIT_TRIES = 60; // 60 x 5 s = 5 minutes
+// ---- Queueing ----
+const LIVE_STATES = new Set([
+  "waiting",
+  "active",
+  "delayed",
+  "prioritized",
+  "waiting-children",
+]);
 
-const schedule = (fn, ms) => {
-  const timer = setTimeout(fn, ms);
-  timer.unref?.();
-};
-
-const stubAttempt = async (postId, version, triesLeft) => {
+// Makes sure exactly one live job exists for this post version.
+// Returns "alive" (already queued), "queued" (added now) or "error".
+// Never throws: the caller's request has usually been answered already.
+const ensureQueued = async (postId, version) => {
   try {
-    // Never decide while a video is still being compressed
-    const stillProcessing = await Post.exists({
-      _id: postId,
-      contentVersion: version,
-      moderationStatus: "pending",
-      "media.status": "processing",
-    });
+    const jobId = jobIdFor(postId, version);
+    const existing = await moderationQueue.getJob(jobId);
 
-    if (stillProcessing) {
-      if (triesLeft > 0) {
-        schedule(() => stubAttempt(postId, version, triesLeft - 1), WAIT_MS);
-      } else {
-        await applyDecision(postId, version, "needs_review", {
-          reason: "media timeout",
-        });
-      }
-      return;
+    if (existing) {
+      const state = await existing.getState();
+      if (LIVE_STATES.has(state)) return "alive";
+      // A finished/failed job with this id would block a new one: clear it first
+      await existing.remove().catch(() => {});
     }
 
-    const status = stubResult();
-    await applyDecision(postId, version, status, {
-      reason: status === "approved" ? null : "stub",
-    });
+    await moderationQueue.add(
+      MODERATION_JOB,
+      { postId: String(postId), version },
+      { jobId },
+    );
+    return "queued";
   } catch (err) {
-    console.error("Moderation stub failed:", err.message);
+    console.error("Could not queue moderation:", err.message);
+    return "error";
   }
 };
 
-const submitForModeration = (post) => {
-  const postId = post._id;
-  const version = post.contentVersion;
-  schedule(() => stubAttempt(postId, version, MAX_WAIT_TRIES), stubDelay());
-};
+// Called by the post controllers when a published post needs checking.
+const submitForModeration = (post) =>
+  ensureQueued(post._id, post.contentVersion);
 
-module.exports = { submitForModeration, applyDecision };
+module.exports = { submitForModeration, ensureQueued, applyDecision };

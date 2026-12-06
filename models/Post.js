@@ -156,6 +156,12 @@ const postSchema = new mongoose.Schema(
       default: null,
       select: false,
     },
+    // Internal: raw scores from the checks (admin review page and calibration)
+    moderationScores: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+      select: false,
+    },
   },
   {
     timestamps: true, // adds createdAt & updatedAt
