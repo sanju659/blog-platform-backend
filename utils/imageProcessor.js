@@ -150,6 +150,7 @@ const compressAndSaveVideo = (inputPath, onProgress) => {
 };
 
 module.exports = {
+  compressImage,
   compressAndSaveImage,
   compressAndSavePrivateImage,
   compressAndSaveVideo,

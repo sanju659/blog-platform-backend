@@ -9,6 +9,7 @@ const {
   ensureQueued,
 } = require("../services/moderationService");
 const { moderatePost } = require("../services/moderationScorer");
+const { warmUp } = require("../services/imageModerator");
 
 const MEDIA_POLL_MS = 5000;
 const MEDIA_WAIT_LIMIT_MS =
@@ -74,8 +75,9 @@ const processor = async (job, token) => {
 
 const worker = new Worker(MODERATION_QUEUE, processor, {
   connection,
-  concurrency: 1, // low-resource server: one post at a time
+  concurrency: 1,
   lockDuration: 60 * 1000,
+  autorun: false, // start only after the models are loaded
 });
 
 worker.on("completed", (job, result) => {
@@ -174,4 +176,18 @@ const shutdown = async (signal) => {
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-console.log("Moderation worker started, waiting for jobs...");
+console.log("Loading moderation models...");
+warmUp()
+  .then(() => {
+    console.log("Moderation models loaded");
+    worker.run().catch((err) => {
+      console.error("Moderation worker stopped:", err.message);
+      process.exit(1);
+    });
+    console.log("Moderation worker started, waiting for jobs...");
+  })
+  .catch((err) => {
+    console.error("Could not load the moderation models:", err.message);
+    console.error("Check the ai-models folder, or set MODERATION_SCORER=stub");
+    process.exit(1);
+  });

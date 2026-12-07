@@ -172,6 +172,22 @@ const deleteByUrl = async (url) => {
 const deleteMedia = (item) =>
   item?.key ? deleteByKey(item.key) : deleteByUrl(item?.url);
 
+// Reads a whole S3 object into memory (images are small after compression)
+const getObjectBuffer = async (key) => {
+  const res = await s3.send(
+    new GetObjectCommand({ Bucket: bucket(), Key: key }),
+  );
+  return Buffer.from(await res.Body.transformToByteArray());
+};
+
+// "https://<bucket>.s3.<region>.amazonaws.com/uploads/images/x.webp" -> "uploads/images/x.webp"
+// Returns null for URLs that aren't ours (legacy local files).
+const keyFromUrl = (url) => {
+  if (!url) return null;
+  const base = publicBaseUrl();
+  return url.startsWith(`${base}/`) ? url.slice(base.length + 1) : null;
+};
+
 module.exports = {
   uploadBuffer,
   uploadFile,
@@ -184,4 +200,6 @@ module.exports = {
   deleteByKey,
   deleteByUrl,
   deleteMedia,
+  getObjectBuffer,
+  keyFromUrl,
 };
