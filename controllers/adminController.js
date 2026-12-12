@@ -1,6 +1,8 @@
 const User = require("../models/User");
 const Post = require("../models/Post");
 const { serializePost } = require("../utils/mediaUrls");
+const { publicPostFilter } = require("../utils/postVisibility");
+const { getModerationCounts } = require("../services/moderationService");
 
 // Get all users
 exports.getAllUsersAdmin = async (req, res) => {
@@ -358,15 +360,11 @@ exports.getDashboardStats = async (req, res) => {
       _id: { $ne: req.user._id },
     });
 
-    // Total posts (only published and deleted - no drafts)
-    const totalPosts = await Post.countDocuments({
-      published: true,
-      isDeleted: false,
-    });
-    const publishedPosts = await Post.countDocuments({
-      published: true,
-      isDeleted: false,
-    });
+    // Total publicly visible posts
+    const totalPosts = await Post.countDocuments(publicPostFilter());
+
+    const publishedPosts = await Post.countDocuments(publicPostFilter());
+
     const deletedPosts = await Post.countDocuments({ isDeleted: true });
 
     // Recent activity (excluding current admin from users)
@@ -375,10 +373,7 @@ exports.getDashboardStats = async (req, res) => {
       .sort({ createdAt: -1 })
       .limit(5);
 
-    const recentPosts = await Post.find({
-      published: true, // Only published posts
-      isDeleted: false,
-    })
+    const recentPosts = await Post.find(publicPostFilter())
       .populate("author", "fullName email")
       .sort({ createdAt: -1 })
       .limit(5);
@@ -388,6 +383,8 @@ exports.getDashboardStats = async (req, res) => {
       .populate("deletedBy", "fullName email")
       .sort({ deletedAt: -1 })
       .limit(5);
+
+    const moderation = await getModerationCounts();
 
     res.status(200).json({
       users: {
@@ -401,6 +398,7 @@ exports.getDashboardStats = async (req, res) => {
         published: publishedPosts,
         deleted: deletedPosts,
       },
+      moderation,
       recentActivity: {
         users: recentUsers,
         posts: recentPosts,

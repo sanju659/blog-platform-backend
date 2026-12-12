@@ -19,19 +19,24 @@ const {
   validateSetReaction,
 } = require("../validators/postValidator");
 const blockAdmin = require("../middlewares/blockAdmin");
-const { reactionLimiter } = require("../middlewares/rateLimiter");
 const {
   getReactions,
   setReaction,
   removeReaction,
 } = require("../controllers/reactionController");
 
-const { commentLimiter } = require("../middlewares/rateLimiter");
+const {
+  reactionLimiter,
+  commentLimiter,
+  appealLimiter,
+} = require("../middlewares/rateLimiter");
 const { validateCreateComment } = require("../validators/commentValidator");
 const {
   getComments,
   createComment,
 } = require("../controllers/commentController");
+const { appealPost } = require("../controllers/moderationController");
+const { validateAppeal } = require("../validators/moderationValidator");
 
 const router = express.Router();
 
@@ -64,6 +69,8 @@ router.delete("/delete/:id", protect, validatePostId, deletePost);
 
 // Reactions (read is public, writes need a normal active user)
 router.get("/:id/reactions", optionalAuth, validatePostId, getReactions);
+// Appeal a blocked post (author only, once per content version)
+router.post("/:id/appeal", protect, appealLimiter, validateAppeal, appealPost);
 router.post(
   "/:id/reactions",
   protect,

@@ -1,4 +1,5 @@
 const Post = require("../models/Post");
+const ModerationLog = require("../models/ModerationLog");
 const { copyToPublic, deleteByKey } = require("../utils/storage");
 const {
   moderationQueue,
@@ -8,26 +9,44 @@ const {
 
 const CONTENT_TYPES = { image: "image/webp", video: "video/mp4" };
 
-const decisionFields = (status, by, reason, scores) => ({
-  moderationStatus: status,
-  moderatedAt: new Date(),
-  moderatedBy: by,
-  moderationReason: reason,
-  moderationScores: scores ?? null,
-});
+const decisionFields = (status, by, reason, scores) => {
+  const fields = {
+    moderationStatus: status,
+    moderatedAt: new Date(),
+    moderatedBy: by,
+    moderationReason: reason,
+  };
+  // Only AI runs produce scores. Admin decisions must not erase them.
+  if (scores !== undefined) fields.moderationScores = scores;
+  return fields;
+};
+
+// Never lets a logging problem break a moderation decision
+const writeLog = async (entry) => {
+  try {
+    await ModerationLog.create(entry);
+  } catch (err) {
+    console.error("Could not write moderation log:", err.message);
+  }
+};
 
 // Approval = make the post's private media public, then flip the status.
 // The status flip and the media switch happen in ONE atomic update, so a post is
 // never "approved" while its media is still private. The update only matches while
 // the post still has the content version that was checked.
-const approveWithMedia = async (postId, version, by, reason, scores) => {
+// Returns the status the post had before (truthy) or false if nothing was applied.
+const approveWithMedia = async (
+  postId,
+  version,
+  { by, reason, scores, expect },
+) => {
   const filter = {
     _id: postId,
     contentVersion: version,
-    moderationStatus: "pending",
+    moderationStatus: { $in: expect },
   };
 
-  const post = await Post.findOne(filter).select("media");
+  const post = await Post.findOne(filter).select("media moderationStatus");
   if (!post) return false; // edited or already decided meanwhile
 
   const copies = [];
@@ -67,34 +86,102 @@ const approveWithMedia = async (postId, version, by, reason, scores) => {
   );
 
   if (result.modifiedCount !== 1) {
-    // Lost a race (the post was edited): remove the public copies we just made
+    // Lost a race (the post was edited or decided): remove the copies we just made
     await Promise.all(copies.map((c) => deleteByKey(c.key)));
     return false;
   }
 
   // The private originals are no longer needed
   await Promise.all(copies.map((c) => deleteByKey(c.oldKey)));
-  return true;
+  return post.moderationStatus;
 };
 
 // Applies a decision ONLY if the post still has the content version that was checked
-// and is still waiting (compare-and-set). Returns true if it was applied.
+// and is still in one of the `expect` statuses (compare-and-set).
+// AI decisions use the default ("pending"). Admin decisions pass their own list.
+// Returns true if it was applied.
 const applyDecision = async (
   postId,
   version,
   status,
-  { by = "system", reason = null, scores = null } = {},
+  {
+    by = "system",
+    reason = null,
+    scores, // undefined = leave the stored scores alone
+    expect = ["pending"],
+    actorId = null,
+    note = null,
+  } = {},
 ) => {
+  let from;
+
   if (status === "approved") {
-    return approveWithMedia(postId, version, by, reason, scores);
+    from = await approveWithMedia(postId, version, {
+      by,
+      reason,
+      scores,
+      expect,
+    });
+    if (!from) return false;
+  } else {
+    // findOneAndUpdate returns the document as it was BEFORE the update (the default)
+    const before = await Post.findOneAndUpdate(
+      {
+        _id: postId,
+        contentVersion: version,
+        moderationStatus: { $in: expect },
+      },
+      { $set: decisionFields(status, by, reason, scores) },
+      { timestamps: false },
+    ).select("moderationStatus");
+    if (!before) return false;
+    from = before.moderationStatus;
   }
 
-  const result = await Post.updateOne(
-    { _id: postId, contentVersion: version, moderationStatus: "pending" },
-    { $set: decisionFields(status, by, reason, scores) },
-    { timestamps: false },
-  );
-  return result.modifiedCount === 1;
+  await writeLog({
+    post: postId,
+    version,
+    event: "decision",
+    from,
+    to: status,
+    actorType: by,
+    actor: actorId,
+    reason,
+    note,
+    scores,
+  });
+  return true;
+};
+
+// ---- Review queue ----
+// "review"  = held by the AI, waiting for a first human look
+// "appeals" = held because the author appealed a rejection
+// "rejected" = blocked posts (an admin can overturn these)
+const queueFilter = (view) => {
+  const base = { published: true, isDeleted: false };
+
+  if (view === "rejected") return { ...base, moderationStatus: "rejected" };
+
+  const appealed = { $eq: ["$appealedVersion", "$contentVersion"] };
+  return {
+    ...base,
+    moderationStatus: "needs_review",
+    $expr: view === "appeals" ? appealed : { $not: [appealed] },
+  };
+};
+
+const getModerationCounts = async () => {
+  const [needsReview, appeals, rejected, pending] = await Promise.all([
+    Post.countDocuments(queueFilter("review")),
+    Post.countDocuments(queueFilter("appeals")),
+    Post.countDocuments(queueFilter("rejected")),
+    Post.countDocuments({
+      published: true,
+      isDeleted: false,
+      moderationStatus: "pending",
+    }),
+  ]);
+  return { needsReview, appeals, rejected, pending };
 };
 
 // ---- Queueing ----
@@ -137,4 +224,10 @@ const ensureQueued = async (postId, version) => {
 const submitForModeration = (post) =>
   ensureQueued(post._id, post.contentVersion);
 
-module.exports = { submitForModeration, ensureQueued, applyDecision };
+module.exports = {
+  submitForModeration,
+  ensureQueued,
+  applyDecision,
+  queueFilter,
+  getModerationCounts,
+};

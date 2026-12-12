@@ -107,13 +107,17 @@ const signedGetUrl = (key, expiresInSeconds = 3600) =>
     expiresIn: expiresInSeconds,
   });
 
-// Copies a pending/ object to the matching public uploads/ key.
+// Copies a pending/ object to a public uploads/ key. The name gets a random suffix,
+// so two concurrent approvals can never share (and delete) each other's files.
 // Returns { key, url } of the public copy.
 const copyToPublic = async (privateKey, contentType) => {
-  const publicKey = privateKey.replace(/^pending\//, "uploads/");
-  if (publicKey === privateKey) {
+  const base = privateKey.replace(/^pending\//, "uploads/");
+  if (base === privateKey) {
     throw new Error(`Not a pending key: ${privateKey}`);
   }
+
+  const suffix = Math.random().toString(36).slice(2, 8);
+  const publicKey = base.replace(/(\.[^./]+)$/, `-${suffix}$1`);
 
   await s3.send(
     new CopyObjectCommand({

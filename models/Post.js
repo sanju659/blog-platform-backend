@@ -162,6 +162,18 @@ const postSchema = new mongoose.Schema(
       default: null,
       select: false,
     },
+    // Author appeals: the content version that was appealed (one appeal per version)
+    appealedVersion: {
+      type: Number,
+      default: null,
+    },
+    // Internal: the author's note to the reviewer
+    appealNote: {
+      type: String,
+      maxlength: 500,
+      default: null,
+      select: false,
+    },
   },
   {
     timestamps: true, // adds createdAt & updatedAt

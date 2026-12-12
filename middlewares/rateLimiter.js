@@ -99,6 +99,14 @@ const commentEditLimiter = build({
   message: "You're doing that too fast. Please slow down.",
 });
 
+// Appeals: 5 / hour per logged-in user (must run after `protect`)
+const appealLimiter = build({
+  windowMs: minutes(60),
+  limit: 5,
+  keyGenerator: (req) => String(req.user._id),
+  message: "Too many appeals. Please try again later.",
+});
+
 module.exports = {
   loginIpLimiter,
   loginAccountLimiter,
@@ -111,4 +119,5 @@ module.exports = {
   reactionLimiter,
   commentLimiter,
   commentEditLimiter,
+  appealLimiter,
 };
