@@ -34,7 +34,11 @@ const validateCreatePost = [
     .isLength({ max: 200 })
     .withMessage("Title cannot exceed 200 characters"),
 
-  body("content").notEmpty().withMessage("Content is required"),
+  body("content")
+    .notEmpty()
+    .withMessage("Content is required")
+    .isLength({ max: 50000 })
+    .withMessage("Content cannot exceed 50,000 characters"),
 
   body("excerpt")
     .optional({ values: "falsy" })
@@ -68,7 +72,12 @@ const validateUpdatePost = [
     .isLength({ max: 200 })
     .withMessage("Title cannot exceed 200 characters"),
 
-  body("content").optional().notEmpty().withMessage("Content cannot be empty"),
+  body("content")
+    .optional()
+    .notEmpty()
+    .withMessage("Content cannot be empty")
+    .isLength({ max: 50000 })
+    .withMessage("Content cannot exceed 50,000 characters"),
 
   body("excerpt")
     .optional({ values: "falsy" })

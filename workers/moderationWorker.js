@@ -10,6 +10,8 @@ const {
 } = require("../services/moderationService");
 const { moderatePost } = require("../services/moderationScorer");
 const { warmUp } = require("../services/imageModerator");
+const { warmUp: warmUpImages } = require("../services/imageModerator");
+const { warmUp: warmUpText } = require("../services/textModerator");
 
 const MEDIA_POLL_MS = 5000;
 const MEDIA_WAIT_LIMIT_MS =
@@ -177,7 +179,7 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 console.log("Loading moderation models...");
-warmUp()
+Promise.all([warmUpImages(), warmUpText()])
   .then(() => {
     console.log("Moderation models loaded");
     worker.run().catch((err) => {
