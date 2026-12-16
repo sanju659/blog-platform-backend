@@ -1,6 +1,7 @@
 const config = require("../config/moderation");
 const { scoreImage, decideImage, SEVERITY } = require("./imageModerator");
 const { moderateText } = require("./textModerator");
+const { moderateVideo } = require("./videoModerator");
 const { getObjectBuffer, keyFromUrl } = require("../utils/storage");
 
 const round = (n) => Math.round(n * 10000) / 10000;
@@ -51,7 +52,7 @@ const moderatePost = async (post, { attempt = 1 } = {}) => {
     if (SEVERITY[next] > SEVERITY[status]) status = next;
   };
 
-  // Text first: it is cheap, and a clear rejection skips the image models entirely
+  // Text first: it is cheap, and a clear rejection skips everything else
   const text = await moderateText({
     title: post.title,
     excerpt: post.excerpt,
@@ -60,16 +61,19 @@ const moderatePost = async (post, { attempt = 1 } = {}) => {
   reasons.push(...text.reasons);
   raise(text.status);
 
+  // Only NEW uploads (still private) are scanned. Media that is already public was
+  // cleared earlier by an approval, so a text-only edit never re-scans it.
   const images = [];
+  const videos = [];
   post.media.forEach((item, index) => {
+    if (item.visibility !== "private") return;
     if (item.type === "image") images.push({ item, index });
+    if (item.type === "video" && item.status === "ready") {
+      videos.push({ item, index });
+    }
   });
-  const videoCount = post.media.filter(
-    (m) => m.type === "video" && m.status !== "failed",
-  ).length;
 
   const perImage = [];
-
   if (status !== "rejected") {
     for (const { item, index } of images) {
       const buffer = await loadMediaBuffer(item);
@@ -94,15 +98,27 @@ const moderatePost = async (post, { attempt = 1 } = {}) => {
     }
   }
 
-  // Videos can't be checked yet (slice 8). Never publish them unchecked by default.
-  if (
-    videoCount > 0 &&
-    config.videoPolicy === "review" &&
-    status === "approved"
-  ) {
-    raise("needs_review");
-    reasons.push("video not checked yet");
+  const perVideo = [];
+  if (config.videoPolicy === "check" && status !== "rejected") {
+    for (const { item, index } of videos) {
+      const result = await moderateVideo(item, index);
+
+      perVideo.push(result.record);
+      result.reasons.forEach((r) => reasons.push(r));
+      raise(result.status);
+
+      if (status === "rejected") break;
+    }
   }
+
+  if (config.videoPolicy === "review" && videos.length > 0) {
+    raise("needs_review");
+    reasons.push("video not checked (policy: review)");
+  }
+
+  const videoCount = post.media.filter(
+    (m) => m.type === "video" && m.status !== "failed",
+  ).length;
 
   return {
     status,
@@ -118,7 +134,9 @@ const moderatePost = async (post, { attempt = 1 } = {}) => {
       textThresholds: config.text.labels,
       text: text.scores,
       images: perImage,
+      videos: perVideo,
       video: { count: videoCount, policy: config.videoPolicy },
+      audioChecked: false,
     },
   };
 };

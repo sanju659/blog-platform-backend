@@ -52,9 +52,25 @@ module.exports = {
       process.env.MODERATION_NON_LATIN_POLICY === "review" ? "review" : "allow",
   },
 
-  // Videos can't be checked until slice 7.
-  //   "review" = hold posts with videos for a human (safe default)
-  //   "allow"  = publish them unchecked (development only)
-  videoPolicy:
-    process.env.MODERATION_VIDEO_POLICY === "allow" ? "allow" : "review",
+  video: {
+    minFrames: 4,
+    maxFrames: 16, // evenly spaced frames per video
+    secondsPerFrame: 3,
+    sceneThreshold: 0.3, // ffmpeg scene-change score (0 to 1)
+    maxSceneFrames: 8, // extra frames taken at scene changes
+    minGapSeconds: 1, // skip scene frames closer than this to an already chosen one
+    minRejectFrames: 2, // frames over a reject line needed to auto-reject (1 frame = review)
+    maxAutoCheckSeconds: 15 * 60, // longer videos are held for review after the check
+    frameTimeoutMs: 30 * 1000,
+    sceneScanTimeoutMs: 3 * 60 * 1000,
+  },
+
+  // "check"  = scan videos (default)
+  // "review" = hold every post that has a new video for a human
+  // "allow"  = publish videos unchecked (development only)
+  videoPolicy: ["check", "review", "allow"].includes(
+    process.env.MODERATION_VIDEO_POLICY,
+  )
+    ? process.env.MODERATION_VIDEO_POLICY
+    : "check",
 };

@@ -8,6 +8,7 @@ const connection = require("../config/redis");
 const Post = require("../models/Post");
 const { compressAndSaveVideo } = require("../utils/imageProcessor");
 const { downloadToFile, deleteByKey } = require("../utils/storage");
+const { withHeavyLock } = require("../utils/heavyLock");
 
 mongoose
   .connect(process.env.MONGO_URI)
@@ -64,7 +65,9 @@ const worker = new Worker(
         ).catch(() => {});
       };
 
-      const videoKey = await compressAndSaveVideo(inputPath, onProgress);
+      const videoKey = await withHeavyLock("video-compress", () =>
+        compressAndSaveVideo(inputPath, onProgress),
+      );
 
       const result = await Post.updateOne(
         { _id: postId, "media._id": mediaId },

@@ -12,11 +12,12 @@ const { moderatePost } = require("../services/moderationScorer");
 const { warmUp } = require("../services/imageModerator");
 const { warmUp: warmUpImages } = require("../services/imageModerator");
 const { warmUp: warmUpText } = require("../services/textModerator");
+const { withHeavyLock } = require("../utils/heavyLock");
 
 const MEDIA_POLL_MS = 5000;
 const MEDIA_WAIT_LIMIT_MS =
   Number(process.env.MODERATION_MEDIA_WAIT_MS) || 15 * 60 * 1000;
-const JOB_TIMEOUT_MS = 5 * 60 * 1000;
+const JOB_TIMEOUT_MS = 10 * 60 * 1000;
 const SWEEP_EVERY_MS = 60 * 1000;
 const SWEEP_BATCH = 200;
 
@@ -60,10 +61,12 @@ const processor = async (job, token) => {
     throw new DelayedError(); // tells BullMQ this is not a failure
   }
 
-  const result = await withTimeout(
-    moderatePost(post, { attempt: job.attemptsMade + 1 }),
-    JOB_TIMEOUT_MS,
-    "Moderation",
+  const result = await withHeavyLock("moderation", () =>
+    withTimeout(
+      moderatePost(post, { attempt: job.attemptsMade + 1 }),
+      JOB_TIMEOUT_MS,
+      "Moderation",
+    ),
   );
 
   const applied = await applyDecision(postId, version, result.status, {
